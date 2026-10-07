@@ -32,4 +32,6 @@ def get_server_and_strategy(config):
         smoothing_strenght = config['smoothWeights']['smoothing_strenght']
     )
 
+    strategy.on_evaluate_config_fn = fit_round
+
     return None, strategy

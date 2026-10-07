@@ -9,6 +9,7 @@ from sklearn.metrics import log_loss
 import flcore.datasets as datasets
 import flcore.models.random_forest.utils as utils
 from flcore.metrics import calculate_metrics, find_best_threshold
+from flcore.predictions import log_scores
 from flcore.serialization_funs import deserialize_RF, serialize_RF
 
 
@@ -16,6 +17,7 @@ from flcore.serialization_funs import deserialize_RF, serialize_RF
 class MnistClient(fl.client.Client):
     def __init__(self, data,client_id,config):
         self.client_id = client_id
+        self.config = config
         n_folds_out= config['num_rounds']
         # Load data
         (self.X_train, self.y_train), (self.X_test, self.y_test) = data
@@ -91,6 +93,8 @@ class MnistClient(fl.client.Client):
             best_threshold = find_best_threshold(self.y_val, y_pred_proba, metric="balanced_accuracy")
             
             y_pred_proba = local_model.predict_proba(self.X_test)
+            local_threshold = find_best_threshold(self.y_val, local_model.predict_proba(self.X_val), metric="balanced_accuracy")
+            log_scores(self.config, self.client_id, "local", y_pred_proba, threshold=local_threshold)
             local_metrics = calculate_metrics(
                 self.y_test,
                 y_pred_proba,
@@ -136,6 +140,7 @@ class MnistClient(fl.client.Client):
         val_metrics = {f"val {key}": val_metrics[key] for key in val_metrics}
 
         y_pred_prob = self.model.predict_proba(self.X_test)
+        log_scores(self.config, self.client_id, "fed", y_pred_prob, ins.config.get("server_round"), best_threshold)
         loss = log_loss(self.y_test, y_pred_prob)
         # accuracy,specificity,sensitivity,balanced_accuracy, precision, F1_score = \
         # measurements_metrics(self.model,self.X_test, self.y_test)

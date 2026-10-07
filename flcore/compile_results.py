@@ -1,4 +1,5 @@
 import argparse
+import glob
 import os
 import sys
 
@@ -210,6 +211,14 @@ def compile_results(experiment_dir: str):
 
     # Write to csv
     df.to_csv(f"{experiment_dir}/per_center_results.csv", index=True)
+
+    # Predictions of the best model: one file with all centers (and all repetitions)
+    own = f"{experiment_dir}/predictions.csv"
+    run_files = sorted(glob.glob(f"{experiment_dir}/run_*/predictions.csv"))
+    if os.path.exists(own) or run_files:
+        preds = pd.read_csv(own) if os.path.exists(own) else pd.concat(map(pd.read_csv, run_files))
+        preds['center'] = preds['center'].map(dict(enumerate(center_names))).fillna(preds['center'])
+        preds.to_csv(own, index=False)
 
     # generate_report(experiment_dir)
 

@@ -46,6 +46,8 @@ def get_server_and_strategy(config):
     strategy.smoothing_method = config['smooth_method']
     strategy.smoothing_strenght = config['smoothWeights']['smoothing_strenght']
 
+    strategy.on_evaluate_config_fn = fit_round
+
     filename = 'server_results.txt'
     with open(
     filename,

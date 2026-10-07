@@ -9,6 +9,7 @@ import yaml
 
 import flcore.datasets as datasets
 from flcore.compile_results import compile_results
+from flcore.predictions import write_predictions
 from flcore.server_selector import get_model_server_and_strategy
 
 warnings.filterwarnings("ignore")
@@ -117,6 +118,7 @@ if __name__ == "__main__":
         
         f.write(f"Total training time: {training_time:.2f} [s] \n")
         f.write(f"Best checkpoint based on {selection_metric} after round: {best_round}\n\n")
+        write_predictions(experiment_dir, history.metrics_distributed[selection_metric][best_round][0], config)
         print(f"Best checkpoint based on {selection_metric} after round: {best_round}\n\n")
 
         f.write(f"\nAggregated results:\n\n")

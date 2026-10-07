@@ -9,6 +9,7 @@ from flwr.common import NDArrays, Scalar
 from sklearn.model_selection import train_test_split
 
 from flcore.metrics import calculate_metrics, find_best_threshold
+from flcore.predictions import log_scores
 
 
 def _strip_sum_hessian(model_bytes: bytes) -> bytes:
@@ -156,6 +157,7 @@ class XGBoostClient(fl.client.NumPyClient):
             # Get test metrics and add to metrics with 'local' prefix
             y_test_pred = local_bst.predict(self.dtest)
             y_test_true = self.local_data['y_test']
+            log_scores(self.config, self.client_id, "local", y_test_pred, threshold=best_threshold)
             local_metrics = calculate_metrics(
                 y_test_true,
                 y_test_pred,
@@ -234,6 +236,7 @@ class XGBoostClient(fl.client.NumPyClient):
 
         y_pred = self.bst.predict(self.dtest)
         y_true = self.local_data['y_test']
+        log_scores(self.config, self.client_id, "fed", y_pred, int(config["server_round"]), best_threshold)
         
         general_metrics = calculate_metrics(
             y_true,

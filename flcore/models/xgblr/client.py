@@ -14,6 +14,7 @@ from sklearn.model_selection import (train_test_split)
 from xgboost import XGBClassifier, XGBRegressor
 
 from flcore.metrics import calculate_metrics, find_best_threshold
+from flcore.predictions import log_scores
 from flcore.models.xgblr.cnn import CNN, test, train
 from flcore.models.xgblr.utils import (TreeDataset,
                                        construct_tree_from_loader,
@@ -38,6 +39,7 @@ class FL_Client(fl.client.Client):
         """
         self.task_type = task_type
         self.cid = cid
+        self.config = config
         self.trainloader = None
         self.valloader = None
         self.client_tree_num = client_tree_num
@@ -175,6 +177,7 @@ class FL_Client(fl.client.Client):
             y_pred_proba_val = self.tree.predict_proba(self.X_val)
             best_threshold = find_best_threshold(self.y_val, y_pred_proba_val, metric="balanced_accuracy")
             y_pred_proba = self.tree.predict_proba(self.X_test)
+            log_scores(self.config, int(self.cid), "local", y_pred_proba, threshold=best_threshold)
             local_metrics = calculate_metrics(self.y_test, y_pred_proba, threshold=best_threshold)
             #Add 'local' to the metrics to identify them
             local_metrics = {f"local {key}": local_metrics[key] for key in local_metrics}
@@ -223,6 +226,15 @@ class FL_Client(fl.client.Client):
             valloader=self.valloader,
             log_progress=self.log_progress,
         )
+
+        if self.task_type == "BINARY":
+            with torch.no_grad():
+                scores, val_scores = (
+                    torch.cat([self.net(batch[0].to(self.device)).cpu().flatten() for batch in loader]).numpy()
+                    for loader in (self.testloader, self.valloader)
+                )
+            val_threshold = find_best_threshold(self.y_val, val_scores, metric="balanced_accuracy")
+            log_scores(self.config, int(self.cid), "fed", scores, int(eval_params.config["server_round"]), val_threshold)
 
         metrics = result
         metrics["client_id"] = int(self.cid)

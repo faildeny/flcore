@@ -559,7 +559,7 @@ def get_server_and_strategy(
         min_evaluate_clients=min_fit_clients,
         min_available_clients=client_pool_size,  # all clients should be available
         on_fit_config_fn=fit_config,
-        on_evaluate_config_fn=(lambda r: {"batch_size": batch_size}),
+        on_evaluate_config_fn=(lambda r: {"batch_size": batch_size, "server_round": r}),
         evaluate_fn=functools.partial(
             serverside_eval,
             task_type=task_type,

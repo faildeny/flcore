@@ -10,6 +10,7 @@ from flwr.common import NDArrays, Scalar
 from sklearn.model_selection import train_test_split
 
 from flcore.metrics import calculate_metrics, find_best_threshold
+from flcore.predictions import log_scores
 from flcore.models.catboost.task import (convert_to_catboost,
                                          convert_to_model_dict)
 
@@ -130,6 +131,7 @@ class CatBoostClient(fl.client.NumPyClient):
 
             y_test_pred = local_model.predict_proba(self.local_data["X_test"])[:, 1]
             y_test_true = self.local_data["y_test"]
+            log_scores(self.config, self.client_id, "local", y_test_pred, threshold=best_threshold)
             local_metrics = calculate_metrics(y_test_true, y_test_pred, threshold=best_threshold)
             metrics.update({f"local {key}": local_metrics[key] for key in local_metrics})
 
@@ -171,6 +173,7 @@ class CatBoostClient(fl.client.NumPyClient):
             metrics.update({f"val {key}": metrics_val[key] for key in metrics_val})
 
             y_pred = self.model.predict_proba(self.local_data["X_test"])[:, 1]
+            log_scores(self.config, self.client_id, "fed", y_pred, int(config["server_round"]), best_threshold)
             test_metrics = calculate_metrics(y_true, y_pred, threshold=best_threshold)
             metrics.update(test_metrics)
             loss = 1 - metrics.get("auroc", 0.0)

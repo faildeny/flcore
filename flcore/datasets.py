@@ -455,6 +455,9 @@ def aggregate_preprocessing_params(preprocessing_params_list, center_sizes, meth
     
     return aggregated
 
+# Metadata of the last prepared local test set (patient_id, sex, y_true)
+test_meta = {}
+
 def prepare_dataset(X, y, center_id, config, center_indices=None):
     """
     Load and preprocess raw dataset for federated learning with feature selection
@@ -596,6 +599,15 @@ def prepare_dataset(X, y, center_id, config, center_indices=None):
         X_train, y_train = X_center, y_center
         X_test, y_test = X_center.iloc[:0], y_center.iloc[:0]
     
+    # Keep global row ids, sex and labels of the local test set (used to save predictions)
+    positions = np.asarray(center_indices)[X_test.index] if center_id is not None else X.index.get_indexer(X_test.index)
+    sex_column = config.get("sex_column", "Sex")
+    test_meta.update(
+        patient_id=X.index[positions].to_numpy(),
+        sex=X[sex_column].iloc[positions].to_numpy() if sex_column in X.columns else np.full(len(positions), np.nan),
+        y_true=np.asarray(y_test),
+    )
+
     # Apply GLOBAL preprocessing parameters to both train and test sets
     X_train_processed, feature_names = apply_preprocessing(X_train, global_preprocessing_params, normalization=normalization_method)
     X_test_processed, _ = apply_preprocessing(X_test, global_preprocessing_params, normalization=normalization_method)

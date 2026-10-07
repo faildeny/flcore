@@ -10,6 +10,7 @@ from sklearn.model_selection import (train_test_split)
 
 import flcore.models.linear_models.utils as utils
 from flcore.metrics import calculate_metrics, find_best_threshold
+from flcore.predictions import log_scores
 
 
 # Define Flower client
@@ -39,10 +40,11 @@ class MnistClient(fl.client.NumPyClient):
         # Setting initial parameters, akin to model.compile for keras models
         utils.set_initial_params(self.model, (self.X_train, self.y_train))
 
-    def _predict_scores(self, X):
-        if hasattr(self.model, "predict_proba"):
-            return self.model.predict_proba(X)
-        return self.model.decision_function(X)
+    def _predict_scores(self, X, model=None):
+        model = model or self.model
+        if hasattr(model, "predict_proba"):
+            return model.predict_proba(X)
+        return model.decision_function(X)
 
     def _get_fairness_kwargs(self, X_subset):
         if self.fairness_attributes is None:
@@ -108,9 +110,11 @@ class MnistClient(fl.client.NumPyClient):
             print("Training local model for comparison")
             local_model.fit(self.X_train, self.y_train)
             # Calculate validation set metrics
-            y_pred_proba = self._predict_scores(self.X_val)
+            y_pred_proba = self._predict_scores(self.X_val, local_model)
             best_threshold = find_best_threshold(self.y_val, y_pred_proba, metric="balanced_accuracy")
-            y_pred_proba = self._predict_scores(self.X_test)
+            local_threshold = find_best_threshold(self.y_val, self._predict_scores(self.X_val, local_model), metric="balanced_accuracy")
+            log_scores(self.config, self.client_id, "local", self._predict_scores(self.X_test, local_model), threshold=local_threshold)
+            y_pred_proba = self._predict_scores(self.X_test, local_model)
             local_metrics = calculate_metrics(
                 self.y_test,
                 y_pred_proba,
@@ -139,6 +143,7 @@ class MnistClient(fl.client.NumPyClient):
         )
 
         y_pred_proba = self._predict_scores(self.X_test)
+        log_scores(self.config, self.client_id, "fed", y_pred_proba, config.get("server_round"), best_threshold)
         # y_pred = self.model.predict(self.X_test.loc[:, parameters[2].astype(bool)])
 
         if(isinstance(self.model, SGDClassifier)):
