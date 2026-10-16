@@ -20,8 +20,7 @@ class MnistClient(fl.client.Client):
         self.config = config
         n_folds_out= config['num_rounds']
         # Load data
-        (self.X_train, self.y_train), (self.X_test, self.y_test) = data
-        self.splits_nested  = datasets.split_partitions(n_folds_out,0.2, config['seed'], self.X_train, self.y_train)
+        (self.X_train, self.y_train), (self.X_test, self.y_test), (self.X_val, self.y_val) = data
         self.bal_RF = True if config['model'] == 'balanced_random_forest' else False
         self.model = utils.get_model(self.bal_RF, config['random_forest']['tree_num'])
         self.round_time = 0
@@ -63,11 +62,8 @@ class MnistClient(fl.client.Client):
         # Ignore convergence failure due to low local epochs
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            train_idx, val_idx = next(self.splits_nested)
-            self.X_train_2 = self.X_train.iloc[train_idx, :]
-            self.X_val = self.X_train.iloc[val_idx,:]
-            self.y_train_2 = self.y_train.iloc[train_idx]
-            self.y_val = self.y_train.iloc[val_idx]
+            self.X_train_2 = self.X_train
+            self.y_train_2 = self.y_train
             #To implement the center dropout, we need the execution time
             start_time = time.time()
             self.model.fit(self.X_train_2, self.y_train_2)

@@ -606,7 +606,7 @@ def prepare_dataset(X, y, center_id, config, center_indices=None):
             X_c = X.iloc[indices].reset_index(drop=True)
             y_c = y.iloc[indices].reset_index(drop=True)
             Xtr, Xte, ytr, yte = train_test_split(
-                X_c, y_c, test_size=0.2, random_state=config['seed'], stratify=y_c
+                X_c, y_c, test_size=0.3, random_state=config['seed'], stratify=y_c
             )
             X_trains.append(Xtr); X_tests.append(Xte)
             y_trains.append(ytr); y_tests.append(yte)
@@ -651,7 +651,7 @@ def _split_center(X, y, all_center_indices, center_id, config):
     # Split into train/test for this center
     if len(X_center) > 1:
         X_train, X_test, y_train, y_test = train_test_split(
-            X_center, y_center, test_size=0.2, random_state=config['seed'], stratify=y_center
+            X_center, y_center, test_size=0.3, random_state=config['seed'], stratify=y_center
         )
     else:
         X_train, y_train = X_center, y_center
@@ -1087,7 +1087,7 @@ def load_diabetes(center_id, config):
     return (X_train_processed, y_train), (X_test_processed, y_test)
 
 
-def load_dataset(config, id=None):
+def _load_dataset(config, id=None):
     if config["dataset"] == "mnist":
         return load_mnist(id, config["num_clients"])
     elif config["dataset"] == "cvd":
@@ -1104,6 +1104,18 @@ def load_dataset(config, id=None):
         return load_csv(config["data_path"], id, config)
     else:
         raise ValueError("Invalid dataset name")
+
+def load_dataset(config, id=None):
+    """Returns (train, test, val): 70% train, 30% held out of which 1/3 is validation (10%) and 2/3 final test (20%)."""
+    train, (X_held, y_held) = _load_dataset(config, id)
+    take = lambda a, i: a.iloc[i] if hasattr(a, "iloc") else a[i]
+    val_idx, test_idx = train_test_split(
+        np.arange(len(y_held)), test_size=2 / 3, random_state=config['seed'], stratify=np.asarray(y_held)
+    )
+    if "patient_id" in test_meta:  # keep saved predictions aligned with the final test set only
+        for key in ("patient_id", "sex", "y_true"):
+            test_meta[key] = test_meta[key][test_idx]
+    return train, (take(X_held, test_idx), take(y_held, test_idx)), (take(X_held, val_idx), take(y_held, val_idx))
 
 def get_stratifiedPartitions(n_splits,test_size, random_state):
     sss = StratifiedShuffleSplit(n_splits=n_splits,test_size=test_size, random_state=random_state)

@@ -59,9 +59,7 @@ class FL_Client(fl.client.Client):
         self.first_round = True
         batch_size = "whole"
 
-        (self.X_train, self.y_train), (self.X_test, self.y_test) = data
-
-        self.X_train, self.X_val, self.y_train, self.y_val = train_test_split(self.X_train, self.y_train, test_size=0.2, random_state=config['seed'], stratify=self.y_train)
+        (self.X_train, self.y_train), (self.X_test, self.y_test), (self.X_val, self.y_val) = data
 
         trainset = TreeDataset(np.array(self.X_train, copy=True), np.array(self.y_train, copy=True))
         valset = TreeDataset(np.array(self.X_val, copy=True), np.array(self.y_val, copy=True))
@@ -266,7 +264,7 @@ class FL_Client(fl.client.Client):
 
 
 def get_client(config, data, client_id) -> fl.client.Client:
-    (X_train, y_train), (X_test, y_test) = data
+    (X_train, y_train), (X_test, y_test), _ = data
     task_type = config["xgblr"]["task_type"]
     client_num = config["num_clients"]
     client_tree_num = config["xgblr"]["tree_num"] // client_num

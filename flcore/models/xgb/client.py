@@ -91,12 +91,8 @@ class XGBoostClient(fl.client.NumPyClient):
         X_test = self.local_data['X_test']
         y_test = self.local_data['y_test']
 
-        X_train, X_val, y_train, y_val = train_test_split(X_train, y_train, test_size=0.2, random_state=self.config['seed'], stratify=y_train)
-    
-        self.local_data['X_train'] = X_train
-        self.local_data['y_train'] = y_train
-        self.local_data['X_val'] = X_val
-        self.local_data['y_val'] = y_val
+        X_val = self.local_data['X_val']
+        y_val = self.local_data['y_val']
 
         self.dtrain = xgb.DMatrix(X_train, label=y_train)
         self.dtest = xgb.DMatrix(X_test, label=y_test)
@@ -260,13 +256,15 @@ class XGBoostClient(fl.client.NumPyClient):
 def get_client(config: Dict, data: Tuple, client_id: int) -> fl.client.Client:
     """Create XGBoost client."""
     
-    (X_train, y_train), (X_test, y_test) = data
+    (X_train, y_train), (X_test, y_test), (X_val, y_val) = data
     
     data = {
         'X_train': X_train,
         'y_train': y_train,
         'X_test': X_test,
         'y_test': y_test,
+        'X_val': X_val,
+        'y_val': y_val,
         'num_examples': len(X_train),
     }
     

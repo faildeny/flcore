@@ -36,28 +36,6 @@ class CatBoostClient(fl.client.NumPyClient):
         self.round_time = 0.0
         self.catboost_params = {}
 
-        self._prepare_data()
-
-    def _prepare_data(self):
-        X_train = self.local_data["X_train"]
-        y_train = self.local_data["y_train"]
-        X_test = self.local_data["X_test"]
-        y_test = self.local_data["y_test"]
-
-        X_train, X_val, y_train, y_val = train_test_split(
-            X_train,
-            y_train,
-            test_size=0.2,
-            random_state=self.config.get("seed", 42),
-            stratify=y_train,
-        )
-
-        self.local_data["X_train"] = X_train
-        self.local_data["y_train"] = y_train
-        self.local_data["X_val"] = X_val
-        self.local_data["y_val"] = y_val
-        self.local_data["X_test"] = X_test
-        self.local_data["y_test"] = y_test
 
     def get_parameters(self, config: Dict[str, Scalar] = None) -> NDArrays:
         if self.model is None:
@@ -215,8 +193,10 @@ def get_numpy(X_train, y_train, X_test, y_test) -> Dict:
 
 
 def get_client(config: Dict, data: Tuple, client_id: int) -> fl.client.Client:
-    (X_train, y_train), (X_test, y_test) = data
+    (X_train, y_train), (X_test, y_test), (X_val, y_val) = data
     local_data = get_numpy(X_train, y_train, X_test, y_test)
+    local_data["X_val"] = X_val.values if hasattr(X_val, "values") else X_val
+    local_data["y_val"] = y_val.values if hasattr(y_val, "values") else y_val
     return CatBoostClient(
         local_data=local_data,
         client_id=client_id,

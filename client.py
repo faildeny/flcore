@@ -41,9 +41,7 @@ if __name__ == "__main__":
 
     print("Client id:" + str(num_client))
 
-(X_train, y_train), (X_test, y_test) = datasets.load_dataset(config, num_client)
-
-data = (X_train, y_train), (X_test, y_test)
+data = datasets.load_dataset(config, num_client)
 
 client = get_model_client(config, data, num_client)
 

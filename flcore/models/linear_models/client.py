@@ -18,10 +18,7 @@ class MnistClient(fl.client.NumPyClient):
     def __init__(self, data,client_id,config):
         self.client_id = client_id
         # Load data
-        (self.X_train, self.y_train), (self.X_test, self.y_test) = data
-
-        # Create train and validation split
-        self.X_train, self.X_val, self.y_train, self.y_val = train_test_split(self.X_train, self.y_train, test_size=0.2, random_state=config['seed'], stratify=self.y_train)
+        (self.X_train, self.y_train), (self.X_test, self.y_test), (self.X_val, self.y_val) = data
 
         self.model_name = config['model']
         self.config = config

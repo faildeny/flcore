@@ -77,7 +77,7 @@ if __name__ == "__main__":
     # Copy the config file to the experiment directory
     os.system(f"cp {config_path} {experiment_dir}")
 
-    (X_train, y_train), (X_test, y_test) = datasets.load_dataset(config)
+    (X_train, y_train), (X_test, y_test), _ = datasets.load_dataset(config)
 
     data = (X_train, y_train), (X_test, y_test)
 
