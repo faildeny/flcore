@@ -9,14 +9,26 @@ Federated Learning benchmark of classical machine learning models.
 ## 📊 Available federated models
 | Model | Aggregation method | Alias | Link |
 |---|---|---|---|
-|Logistic regression| FedAvg | `logistic_regression` |[flower.dev/docs/framework/quickstart-scikitlearn.html](https://flower.dev/docs/framework/quickstart-scikitlearn.html)|
-|Elastic Net| FedAvg |`elastic_net` | [flower.dev/docs/framework/quickstart-scikitlearn.html](https://flower.dev/docs/framework/quickstart-scikitlearn.html) |
-|LSVC| FedAvg |`lsvc` | [flower.dev/docs/framework/quickstart-scikitlearn.html](https://flower.dev/docs/framework/quickstart-scikitlearn.html) |
+|Logistic regression| FedAvg, FedProx, FedNova | `logistic_regression` |[flower.dev/docs/framework/quickstart-scikitlearn.html](https://flower.dev/docs/framework/quickstart-scikitlearn.html)|
+|Elastic Net| FedAvg, FedProx, FedNova |`elastic_net` | [flower.dev/docs/framework/quickstart-scikitlearn.html](https://flower.dev/docs/framework/quickstart-scikitlearn.html) |
+|LSVC| FedAvg, FedProx, FedNova |`lsvc` | [flower.dev/docs/framework/quickstart-scikitlearn.html](https://flower.dev/docs/framework/quickstart-scikitlearn.html) |
 |Random Forest| Custom |`random_forest` | [Random Forest Based on Federated Learning for Intrusion Detection](https://link.springer.com/chapter/10.1007/978-3-031-08333-4_11) |
 |Balanced Random Forest| Custom |`balanced_random_forest` | [Random Forest Based on Federated Learning for Intrusion Detection](https://link.springer.com/chapter/10.1007/978-3-031-08333-4_11) |
 |XGBoost| FedXgbagging |`xgb` |Derived from Flower's implementation [https://github.com/flwrlabs/flower/tree/main/examples/xgboost-comprehensive](https://github.com/flwrlabs/flower/tree/main/examples/xgboost-comprehensive) and upgraded with client adapted learning rate for stable training |
 |XGBoost| FedXgbNnAvg |`xgblr` |[Gradient-less Federated Gradient Boosting Trees with Learnable Learning Rates](https://arxiv.org/abs/2304.07537)|
 |Deep Learning | FedAvg |`nn` |[https://flower.dev/docs/framework/tutorial-quickstart-pytorch.html](https://flower.dev/docs/framework/tutorial-quickstart-pytorch.html)|
+
+#### Aggregation strategies for linear models
+Linear models (`logistic_regression`, `elastic_net`, `lsvc`) support three strategies, selected with `strategy` in `config.yaml`:
+ - `FedAvg` (default): weighted average of client weights.
+ - `FedProx` ([Federated Optimization in Heterogeneous Networks](https://arxiv.org/abs/1812.06127)): after every local epoch each client pulls its weights towards the global ones, with strength `fedprox_mu`.
+ - `FedNova` ([Tackling the Objective Inconsistency Problem in Heterogeneous Federated Optimization](https://arxiv.org/abs/2007.07481)): the server normalizes each client's update by its number of local steps. It cannot be combined with weight smoothing.
+
+```yaml
+strategy: "FedProx"   # FedAvg | FedProx | FedNova
+fedprox_mu: 0.02      # FedProx only
+local_epochs: 5       # local epochs per round (1 = original behaviour)
+```
 
 
 ## 🚀 Quickstart
@@ -53,6 +65,7 @@ The most important parameters are:
  - `num_clients` (number of clients needed in a federated training)
  - `num_rounds` (number of training rounds)
  - `model` (machine learning model with it's federated implementation)
+ - `strategy` (linear models only: `FedAvg`, `FedProx` or `FedNova`; see `fedprox_mu` and `local_epochs`)
 
  ## 📊 Benchmarking mode
  Use the `benchmark.py` script for batch benchmarking of all models under same experimental conditions. First, set the array of experiment conditions on top of the script.
