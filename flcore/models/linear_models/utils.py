@@ -19,7 +19,8 @@ def get_model(model_name, config, local=False):
         max_iter = 1000
     else:
         max_iter = 1
-        eta = eta / config["num_clients"]
+        # Centralized baseline runs with one client but keeps the federated counterpart's step size
+        eta = eta / (config.get("centralized_num_partitions") or config["num_clients"])
 
     match model_name:
         case "lsvc":
@@ -39,13 +40,19 @@ def get_model(model_name, config, local=False):
             # learning_rate='optimal'
         )
         case "logistic_regression":
-            model = LogisticRegression(
+            # Logistic regression trained with SGD (log loss + L2), so that it shares the
+            # per-sample optimizer of lsvc/elastic_net and the local-step semantics of FedNova
+            model = SGDClassifier(
+            max_iter=max_iter,
+            n_iter_no_change=1000,
+            average=True,
+            class_weight="balanced",
+            learning_rate="constant",
+            eta0=eta,
+            warm_start=True,
+            fit_intercept=True,
+            loss="log_loss",
             penalty="l2",
-            #max_iter=1,  # local epoch ==>> it doesn't work
-            max_iter=max_iter,  # local epoch
-            warm_start=True,  # prevent refreshing weights when fitting
-            # random_state=42,
-            class_weight= "balanced" #For unbalanced
         )
         case "elastic_net":
             model = SGDClassifier(

@@ -28,6 +28,28 @@ from flcore.models.xgblr.utils import (TreeDataset, do_fl_partitioning,
 XY = Tuple[np.ndarray, np.ndarray]
 Dataset = Tuple[XY, XY]
 
+class IndexSelector:
+    """A fixed-index feature selector with a scikit-learn SelectKBest-like interface."""
+
+    def __init__(self, selected_indices, feature_names, scores_=None):
+        self.selected_indices = selected_indices
+        self.feature_names = feature_names
+        self.scores_ = scores_
+
+    def transform(self, X):
+        if isinstance(X, pd.DataFrame):
+            return X.iloc[:, self.selected_indices]
+        else:
+            return X[:, self.selected_indices]
+
+    def get_support(self, indices=False):
+        if indices:
+            return self.selected_indices
+        else:
+            mask = np.zeros(len(self.feature_names), dtype=bool)
+            mask[self.selected_indices] = True
+            return mask
+
 def calculate_preprocessing_params(subset_data, subset_target, n_features=None, feature_selection_method='mutual_info'):
     """
     Calculate preprocessing parameters based on a subset of data (reference center)
@@ -36,8 +58,8 @@ def calculate_preprocessing_params(subset_data, subset_target, n_features=None, 
         subset_data: DataFrame containing the subset data
         subset_target: Series containing the target variable
         n_features: Number of features to select (None for all features)
-        feature_selection_method: Method for feature selection ('mutual_info', 'f_classif', 'random_forest')
-        
+        feature_selection_method: Method for feature selection ('mutual_info', 'f_classif', 'random_forest', 'random')
+
     Returns:
         dict: Preprocessing parameters (imputation values, mean, std, label_encoders, feature_selector)
     """
@@ -118,34 +140,22 @@ def calculate_preprocessing_params(subset_data, subset_target, n_features=None, 
                 importances = rf.feature_importances_
                 indices = np.argsort(importances)[::-1]
                 selected_indices = indices[:min(n_features, len(indices))]
-                
-                # Create a custom selector object
-                class CustomSelector:
-                    def __init__(self, selected_indices, feature_names):
-                        self.selected_indices = selected_indices
-                        self.feature_names = feature_names
-                        self.scores_ = importances
-                        
-                    def transform(self, X):
-                        if isinstance(X, pd.DataFrame):
-                            return X.iloc[:, self.selected_indices]
-                        else:
-                            return X[:, self.selected_indices]
-                            
-                    def get_support(self, indices=False):
-                        if indices:
-                            return self.selected_indices
-                        else:
-                            mask = np.zeros(len(self.feature_names), dtype=bool)
-                            mask[self.selected_indices] = True
-                            return mask
-                
-                selector = CustomSelector(selected_indices, numeric_data.columns.tolist())
+
+                selector = IndexSelector(selected_indices, numeric_data.columns.tolist(), scores_=importances)
                 feature_scores = importances
+            elif feature_selection_method == 'random':
+                # Select a uniformly random subset of features (dimensionality ablation)
+                n_cols = numeric_data.shape[1]
+                k = min(n_features, n_cols)
+                # Dedicated fixed-seed RNG so every center draws the same subset
+                selected_indices = np.sort(np.random.RandomState(42).choice(n_cols, size=k, replace=False))
+
+                selector = IndexSelector(selected_indices, numeric_data.columns.tolist())
+                feature_scores = None
             else:
-                raise ValueError("feature_selection_method must be 'mutual_info', 'f_classif', or 'random_forest'")
-            
-            if feature_selection_method != 'random_forest':
+                raise ValueError("feature_selection_method must be 'mutual_info', 'f_classif', 'random_forest', or 'random'")
+
+            if feature_selection_method not in ('random_forest', 'random'):
                 selector.fit(X_temp, y_temp)
                 feature_scores = selector.scores_
             
@@ -242,6 +252,9 @@ def apply_preprocessing(subset_data, preprocessing_params, normalization="global
         selector = preprocessing_params['feature_selector']
         data_copy = pd.DataFrame(selector.transform(data_copy), 
                                columns=preprocessing_params['selected_features'])
+    elif preprocessing_params.get('selected_features'):
+        # Aggregated parameters carry only the selected feature names (no selector object)
+        data_copy = data_copy[preprocessing_params['selected_features']].copy()
     
     return data_copy, data_copy.columns.tolist()
 
@@ -476,7 +489,14 @@ def prepare_dataset(X, y, center_id, config, center_indices=None):
         tuple: X_train, y_train, X_test, y_test
     """
 
-    num_centers = config.get("num_clients", 5)
+    # Centralized baseline: the data is still partitioned into the original federation's
+    # centers (so train/test splits match the federated runs), but the per-center train
+    # and test splits are pooled into a single dataset served to a single client.
+    centralized = config.get("centralized", False)
+    if centralized:
+        num_centers = config["centralized_num_partitions"]
+    else:
+        num_centers = config.get("num_clients", 5)
     alpha = config.get("dirichlet_alpha", 1.0)
     reference_method = config.get("reference_center_method", "largest")
     preprocessing_method = config.get("data_preprocessing_method", "reference")
@@ -577,6 +597,44 @@ def prepare_dataset(X, y, center_id, config, center_indices=None):
         
         print("Calculated global preprocessing parameters using", preprocessing_method)
     
+    if centralized:
+        X_trains, X_tests, y_trains, y_tests, test_positions = [], [], [], [], []
+        for indices in all_center_indices[:num_centers]:
+            if len(indices) < 2:
+                continue
+            indices = np.asarray(indices)
+            X_c = X.iloc[indices].reset_index(drop=True)
+            y_c = y.iloc[indices].reset_index(drop=True)
+            Xtr, Xte, ytr, yte = train_test_split(
+                X_c, y_c, test_size=0.2, random_state=config['seed'], stratify=y_c
+            )
+            X_trains.append(Xtr); X_tests.append(Xte)
+            y_trains.append(ytr); y_tests.append(yte)
+            test_positions.append(indices[Xte.index])
+        X_train, X_test = pd.concat(X_trains), pd.concat(X_tests)
+        y_train, y_test = pd.concat(y_trains), pd.concat(y_tests)
+        positions = np.concatenate(test_positions)
+    else:
+        X_train, X_test, y_train, y_test, positions = _split_center(
+            X, y, all_center_indices, center_id, config
+        )
+
+    # Keep global row ids, sex and labels of the local test set (used to save predictions)
+    sex_column = config.get("sex_column", "Sex")
+    test_meta.update(
+        patient_id=X.index[positions].to_numpy(),
+        sex=X[sex_column].iloc[positions].to_numpy() if sex_column in X.columns else np.full(len(positions), np.nan),
+        y_true=np.asarray(y_test),
+    )
+
+    # Apply GLOBAL preprocessing parameters to both train and test sets
+    X_train_processed, feature_names = apply_preprocessing(X_train, global_preprocessing_params, normalization=normalization_method)
+    X_test_processed, _ = apply_preprocessing(X_test, global_preprocessing_params, normalization=normalization_method)
+
+    return X_train_processed, y_train, X_test_processed, y_test
+
+def _split_center(X, y, all_center_indices, center_id, config):
+    """Train/test split of one center (or of the full dataset if center_id is None)."""
     if center_id is not None:
         # Get indices for the requested center
         if center_id >= len(all_center_indices) or len(all_center_indices[center_id]) == 0:
@@ -599,20 +657,8 @@ def prepare_dataset(X, y, center_id, config, center_indices=None):
         X_train, y_train = X_center, y_center
         X_test, y_test = X_center.iloc[:0], y_center.iloc[:0]
     
-    # Keep global row ids, sex and labels of the local test set (used to save predictions)
     positions = np.asarray(center_indices)[X_test.index] if center_id is not None else X.index.get_indexer(X_test.index)
-    sex_column = config.get("sex_column", "Sex")
-    test_meta.update(
-        patient_id=X.index[positions].to_numpy(),
-        sex=X[sex_column].iloc[positions].to_numpy() if sex_column in X.columns else np.full(len(positions), np.nan),
-        y_true=np.asarray(y_test),
-    )
-
-    # Apply GLOBAL preprocessing parameters to both train and test sets
-    X_train_processed, feature_names = apply_preprocessing(X_train, global_preprocessing_params, normalization=normalization_method)
-    X_test_processed, _ = apply_preprocessing(X_test, global_preprocessing_params, normalization=normalization_method)
-
-    return X_train_processed, y_train, X_test_processed, y_test
+    return X_train, X_test, y_train, y_test, positions
 
 def load_csv(data_path, center_id, config) -> Dataset:
     """
@@ -725,6 +771,51 @@ def load_cvd(data_path, center_id, config) -> Dataset:
 
     return (X_train_processed, y_train), (X_test_processed, y_test)
 
+def apply_ukbb_ablation_subsampling(data, label_key, config):
+    """
+    Apply one-factor-at-a-time dataset-level ablations for the UKB controlled study (E3).
+
+    Operates on the full dataset before it is split into (real) centers, so centers keep
+    their identity but may end up with fewer rows.
+
+    Recognized config keys (all optional, default None = no-op = full UKB baseline):
+        target_prevalence: float in (0, 1). Downsamples the negative class (without
+            touching positives) so the overall positive prevalence matches this value.
+            E.g. 0.14 to match the CDC Diabetes dataset's ~14% prevalence.
+        sample_size_fraction: float in (0, 1]. Subsamples this fraction of all remaining
+            patients (stratified by label), e.g. 0.10 to study sample-size effects.
+    """
+    seed = config.get("seed_distrib", config.get("seed", 42))
+    rng = np.random.RandomState(seed)
+
+    target_prevalence = config.get("target_prevalence")
+    if target_prevalence is not None:
+        pos_mask = data[label_key] == 1
+        n_pos = int(pos_mask.sum())
+        n_neg = int((~pos_mask).sum())
+        n_neg_target = int(round(n_pos * (1 - target_prevalence) / target_prevalence))
+        if n_neg_target < n_neg:
+            neg_index = data.index[~pos_mask].to_numpy()
+            keep_neg_index = rng.choice(neg_index, size=n_neg_target, replace=False)
+            keep_index = np.sort(np.concatenate([data.index[pos_mask].to_numpy(), keep_neg_index]))
+            data = data.loc[keep_index]
+            print(f"Ablation: subsampled negatives for target_prevalence={target_prevalence} "
+                  f"({n_neg} -> {n_neg_target} negatives, {n_pos} positives kept)")
+        else:
+            print(f"Ablation: target_prevalence={target_prevalence} is not higher than the current "
+                  f"prevalence ({n_pos / (n_pos + n_neg):.4f}); skipping (would require upsampling)")
+
+    sample_size_fraction = config.get("sample_size_fraction")
+    if sample_size_fraction is not None:
+        n_keep = int(round(len(data) * sample_size_fraction))
+        _, data = train_test_split(
+            data, test_size=n_keep, random_state=seed, stratify=data[label_key]
+        )
+        print(f"Ablation: subsampled patients to sample_size_fraction={sample_size_fraction} "
+              f"({n_keep} rows kept)")
+
+    return data.reset_index(drop=True)
+
 def load_ukbb_cvd(data_path, center_id, config) -> Dataset:
     """
     Load UKBB CVD mortality dataset
@@ -741,6 +832,8 @@ def load_ukbb_cvd(data_path, center_id, config) -> Dataset:
     center_key = 'f.54.0.0'
     patient_key = 'f.eid'
     label_key = 'label'
+
+    data = apply_ukbb_ablation_subsampling(data, label_key, config)
 
     #Create a list of lists for each center_key with row indexes from that center
     center_keys = sorted(list(data[center_key].unique()))
@@ -980,7 +1073,9 @@ def load_diabetes(center_id, config):
     y = pd.Series(y.values.flatten())
 
     # # # # Use fraction of data for faster testing (optional)
-    if not config['num_clients'] == 1:
+    # Centralized runs use num_clients == 1 but must reproduce the federated row order
+    # (and hence the same Dirichlet partitioning), so they shuffle as well.
+    if not config['num_clients'] == 1 or config.get('centralized', False):
         fraction = 1.0
         # Sample indices first, then select from both X and y
         sampled_indices = X.sample(frac=fraction, random_state=42).index

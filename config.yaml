@@ -71,6 +71,37 @@ data_normalization: "global"
 # Determine target for feature selection number
 n_features: Null
 
+# Method used to pick which n_features to keep.
+# One of: "mutual_info", "f_classif", "random_forest", "random"
+# "random" selects a uniformly random subset of features (used for the E3 UKB
+# dimensionality ablation, see benchmark.py)
+feature_selection_method: "mutual_info"
+
+################################################################################
+# E3: One-factor-at-a-time UKB ablation (Reviewer 4)
+################################################################################
+
+# Downsample the negative class (ukbb_cvd only) so the overall positive
+# prevalence matches this value, e.g. 0.14 to match the CDC Diabetes dataset.
+# Null = no-op (full UKB baseline)
+target_prevalence: Null
+
+# Subsample this fraction of all patients, stratified by label (ukbb_cvd only),
+# e.g. 0.10 to study sample-size effects. Null = no-op (full UKB baseline)
+sample_size_fraction: Null
+
+
+################################################################################
+# Centralized baseline
+################################################################################
+
+# Train a single model on the pooled data instead of federating. Run with
+# num_clients: 1; the data is still partitioned into centralized_num_partitions
+# centers (as in the federated counterpart) and the per-center train/test splits are
+# pooled, so the test sets match the federated runs. Set by benchmark.py.
+centralized: False
+centralized_num_partitions: Null
+
 
 ################################################################################
 # Aggregation methods
@@ -115,8 +146,15 @@ dirichlet_alpha: 0.7
 
 # Parametric models
 
+# Linear models only. One of: FedAvg, FedProx, FedNova
+# FedProx: proximal pull towards the global weights after every local epoch (strength fedprox_mu)
+# FedNova: server normalizes each client's update by its number of local steps (tau)
 strategy: "FedAvg"
 # strategy: "FedProx"
+# strategy: "FedNova"
+fedprox_mu: 0.02
+# Local epochs per round (1 = original behaviour)
+local_epochs: 1
 learning_rate: 0.002
 
 

@@ -29,8 +29,13 @@ class MnistClient(fl.client.NumPyClient):
         self.round_time = 0
         self.first_round = True
         self.personalize = True
-        self.use_fedprox = str(config.get("strategy", "FedAvg")).lower() == "fedprox"
+        self.strategy = str(config.get("strategy", "FedAvg")).lower()
+        if self.strategy not in ("fedavg", "fedprox", "fednova"):
+            raise ValueError(f"Unknown strategy for linear models: {config.get('strategy')}")
+        self.use_fedprox = self.strategy == "fedprox"
         self.fedprox_mu = float(config.get("fedprox_mu", 0.02))
+        # Local epochs per round; 1 reproduces the original FedAvg behaviour
+        self.local_epochs = int(config.get("local_epochs", 1))
         self.fairness_attribute = config.get("parititon_by_attribute", None)
         if self.fairness_attribute is None:
             self.fairness_attribute = config.get("partition_by_attribute", None)
@@ -45,6 +50,17 @@ class MnistClient(fl.client.NumPyClient):
         if hasattr(model, "predict_proba"):
             return model.predict_proba(X)
         return model.decision_function(X)
+
+    def _local_steps(self):
+        """Optimizer steps of the last fit() call.
+
+        SGDClassifier performs one update per sample (batch size 1), so one epoch is
+        n_train steps. Other estimators report iterations directly.
+        """
+        n_iter = int(np.max(self.model.n_iter_))
+        if isinstance(self.model, SGDClassifier):
+            return n_iter * len(self.X_train)
+        return n_iter
 
     def _get_fairness_kwargs(self, X_subset):
         if self.fairness_attributes is None:
@@ -70,20 +86,20 @@ class MnistClient(fl.client.NumPyClient):
             #To implement the center dropout, we need the execution time
             start_time = time.time()
 
-            if self.use_fedprox and self.fedprox_mu > 0.0 and isinstance(self.model, SGDClassifier):
-                local_steps = 10
-                for _ in range(local_steps):
-                    self.model.partial_fit(self.X_train, self.y_train)
-                    # FedProx proximal correction on model parameters
+            # Local training. fit() warm-starts from the global weights set above (partial_fit
+            # would silently continue from stale internal SGD state). tau counts the optimizer
+            # steps taken this round, and is reported to the server for FedNova.
+            tau = 0
+            for _ in range(self.local_epochs):
+                self.model.fit(self.X_train, self.y_train)
+                tau += self._local_steps()
+                if self.use_fedprox and self.fedprox_mu > 0.0:
+                    # FedProx proximal pull towards the global model after every local epoch
                     self.model.coef_ = self.model.coef_ - self.fedprox_mu * (self.model.coef_ - global_params[0])
                     if self.model.fit_intercept:
                         self.model.intercept_ = self.model.intercept_ - self.fedprox_mu * (
                             self.model.intercept_ - global_params[1]
                         )
-                print("Training with FedProx, mu =", self.fedprox_mu)
-            else:
-                print("Training without FedProx")
-                self.model.fit(self.X_train, self.y_train)
 
             # self.model.fit(self.X_train.loc[:, parameters[2].astype(bool)], self.y_train)
             # y_pred = self.model.predict(self.X_test.loc[:, parameters[2].astype(bool)])
@@ -100,6 +116,7 @@ class MnistClient(fl.client.NumPyClient):
             metrics = {f"personalized {key}": metrics[key] for key in metrics}
             self.round_time = (time.time() - start_time)
             metrics["running_time"] = self.round_time
+            metrics["tau"] = float(tau)
             
 
         print(f"Training finished for round {config['server_round']}")

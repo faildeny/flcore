@@ -4,6 +4,7 @@ from typing import Callable, Dict, List, Optional, Tuple, Union
 
 import flwr as fl
 import joblib
+import numpy as np
 from flwr.common import (FitIns, FitRes,
                          MetricsAggregationFn, NDArrays, Parameters, Scalar,
                          ndarrays_to_parameters, parameters_to_ndarrays)
@@ -21,6 +22,24 @@ Setting `min_available_clients` lower than `min_fit_clients` or
 connected to the server. `min_available_clients` must be set to a value larger
 than or equal to the values of `min_fit_clients` and `min_evaluate_clients`.
 """
+
+def fednova_aggregate(w_global: NDArrays, client_weights: List[NDArrays], taus, ns) -> NDArrays:
+    """FedNova: w <- w_global - tau_eff * sum_i p_i * (w_global - w_i) / tau_i.
+
+    Applied independently to every parameter array (coef_, intercept_).
+    """
+    p = np.asarray(ns, dtype=float)
+    p = p / p.sum()
+    taus = np.asarray(taus, dtype=float)
+    if np.any(taus <= 0):
+        raise ValueError(f"FedNova requires positive local step counts, got {taus}")
+    tau_eff = float(np.sum(p * taus))
+    aggregated = []
+    for layer, w_g in enumerate(w_global):
+        d = sum(pi * (w_g - w_i[layer]) / ti for pi, w_i, ti in zip(p, client_weights, taus))
+        aggregated.append(w_g - tau_eff * d)
+    return aggregated
+
 
 class FedCustom(fl.server.strategy.FedAvg):
     """Configurable FedAvg strategy implementation."""
@@ -47,6 +66,7 @@ class FedCustom(fl.server.strategy.FedAvg):
         smoothing_method = None,
         smoothing_strenght = 0.0,
         checkpoint_dir: Optional[str] = None,
+        strategy: str = "FedAvg",
     ) -> None:
         
         super().__init__(min_available_clients=min_available_clients, min_fit_clients=min_fit_clients, min_evaluate_clients=min_evaluate_clients, evaluate_fn=evaluate_fn, fit_metrics_aggregation_fn=fit_metrics_aggregation_fn, evaluate_metrics_aggregation_fn=evaluate_metrics_aggregation_fn, on_fit_config_fn=on_fit_config_fn, accept_failures=accept_failures)
@@ -62,6 +82,11 @@ class FedCustom(fl.server.strategy.FedAvg):
         self.smoothing_method = smoothing_method
         self.smoothing_strenght = smoothing_strenght
         self.checkpoint_dir = checkpoint_dir
+        # FedAvg / FedProx differ only on the client side; FedNova also changes aggregation
+        self.use_fednova = str(strategy).lower() == "fednova"
+        if self.use_fednova and smoothing_method != 'None':
+            raise ValueError("FedNova aggregation cannot be combined with weight smoothing")
+        self.global_weights = None
 
 
     def configure_fit(
@@ -73,6 +98,8 @@ class FedCustom(fl.server.strategy.FedAvg):
             # Custom fit config function provided
             config = self.on_fit_config_fn(server_round)
         fit_ins = FitIns(parameters, config)
+        # FedNova needs the weights the clients start this round from
+        self.global_weights = parameters_to_ndarrays(parameters)
 
         # Sample clients
         sample_size, min_num_clients = self.num_fit_clients(
@@ -118,7 +145,15 @@ class FedCustom(fl.server.strategy.FedAvg):
             for _, fit_res in results
         ]
 
-        if self.smoothing_method == 'None': #(smoothing==0 | self.fast_round == True):
+        if self.use_fednova:
+            taus = [fit_res.metrics["tau"] for _, fit_res in results]
+            weights_aggregated = fednova_aggregate(
+                self.global_weights,
+                [w for w, _ in weights_results],
+                taus,
+                [n for _, n in weights_results],
+            )
+        elif self.smoothing_method == 'None': #(smoothing==0 | self.fast_round == True):
             weights_aggregated = aggregate(weights_results)
         else:
             weights_aggregated = smooth_aggregate(weights_results,self.smoothing_method,self.smoothing_strenght)

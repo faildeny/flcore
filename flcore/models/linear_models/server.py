@@ -29,7 +29,8 @@ def get_server_and_strategy(config):
         dropout_method = config['dropout_method'],
         percentage_drop = config['dropout']['percentage_drop'],
         smoothing_method = config['smooth_method'],
-        smoothing_strenght = config['smoothWeights']['smoothing_strenght']
+        smoothing_strenght = config['smoothWeights']['smoothing_strenght'],
+        strategy = config.get('strategy', 'FedAvg'),
     )
 
     strategy.on_evaluate_config_fn = fit_round

@@ -127,7 +127,12 @@ def aggregateRFwithSizeCenterProbs(rfs,bal_RF,smoothing_method,smoothing_strengh
         weights_classifiers = np.concatenate(((weights_classifiers),([weights_smooth]*len(rfs[i][0][0]))))
 
     weights_classifiers = weights_classifiers / sum(weights_classifiers )
-    client_indices = np.random.choice([j for j in range(len(list_classifiers))], numberTreesperclient, p=weights_classifiers)
+    if number_Clients == 1:
+        # Single client (centralized baseline): keep all trees instead of resampling with
+        # replacement, which would duplicate trees and drop ~37% of the unique ones
+        client_indices = np.arange(len(list_classifiers))
+    else:
+        client_indices = np.random.choice([j for j in range(len(list_classifiers))], numberTreesperclient, p=weights_classifiers)
     
     selectedTrees = list_classifiers[client_indices]
     weights_selectedTrees = weights_classifiers[client_indices]
