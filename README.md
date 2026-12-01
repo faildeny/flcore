@@ -93,8 +93,28 @@ python benchmark.py
 ```
 It will run all configurations of parameters and save the results for each model.
 
- ## 📦 Data loader
-To train on your own dataset add a loading method in the `datasets.py` file and a corresponding entry in the `load_dataset()` method.
+ ## 📦 Custom dataset support
+
+### CSV files
+Any tabular dataset stored as a single CSV file can be used without writing code. Set `dataset: csv` in `config.yaml` and point to the file:
+
+```yaml
+dataset: csv
+
+# Custom CSV dataset options (used when dataset: csv)
+csv_path: /absolute/path/to/data.csv  # overrides data_path
+target_name: Outcome
+feature_names: [Age, BMI, Cholesterol]
+```
+
+ - `csv_path` – full path to the CSV file. If omitted, `data_path` is used. If the path is a directory, also set `csv_filename` to the name of the file inside it.
+ - `target_name` (required) – name of the column with the prediction target.
+ - `feature_names` – list of columns to use as features (a comma-separated string also works). Leave it empty or remove it to use every column except the target.
+
+The CSV must have a header row with the column names. The data then goes through the same preprocessing as the built-in datasets (`prepare_dataset`): it is split across `num_clients` simulated centers (with `dirichlet_alpha` for non-IID splits) and normalized according to the preprocessing options in `config.yaml`.
+
+### Custom loading method
+For datasets that need custom parsing, add a loading method in the `datasets.py` file and a corresponding entry in the `load_dataset()` method.
 
 #### Loading method
  ```python
