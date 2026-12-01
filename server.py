@@ -1,4 +1,5 @@
 import os
+import shutil
 import sys
 import warnings
 from pathlib import Path
@@ -75,7 +76,8 @@ if __name__ == "__main__":
     # history_dir.mkdir(parents=True, exist_ok=True)
 
     # Copy the config file to the experiment directory
-    os.system(f"cp {config_path} {experiment_dir}")
+    # Always stored as config.yaml, which is the name compile_results expects
+    shutil.copy(config_path, experiment_dir / "config.yaml")
 
     (X_train, y_train), (X_test, y_test), _ = datasets.load_dataset(config)
 

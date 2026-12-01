@@ -40,6 +40,13 @@ try:
         print(line, end='')
 
     server_process.wait()
+    for client_process in client_processes:
+        client_process.wait()
+
+    if server_process.returncode != 0:
+        sys.exit(server_process.returncode)
+    if any(client_process.returncode != 0 for client_process in client_processes):
+        sys.exit(1)
 
 except KeyboardInterrupt:
     server_process.terminate()

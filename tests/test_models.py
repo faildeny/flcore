@@ -1,8 +1,8 @@
+import copy
 import logging
-import os
-import signal
+import socket
 import subprocess
-from threading import Timer
+import sys
 
 import pytest
 import yaml
@@ -24,14 +24,11 @@ datasets = [
     # "diabetes",
     ]
 
-def free_port(port):
-    process = subprocess.Popen(["lsof", "-i", ":{0}".format(port)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    stdout, stderr = process.communicate()
-    for process in str(stdout.decode("utf-8")).split("\n")[1:]:       
-        data = [x for x in process.split(" ") if x != '']
-        if (len(data) <= 1):
-            continue
-        os.kill(int(data[1]), signal.SIGKILL)
+def get_free_port():
+    # Each test gets its own port so that tests can run in parallel (pytest -n auto)
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("localhost", 0))
+        return sock.getsockname()[1]
 
 class TestFLCoreModels:
     def setup_class(self):
@@ -81,35 +78,31 @@ class TestFLCoreModels:
         "dataset_name",
         datasets,
     )
-    def test_run(self, model_name, dataset_name):
+    def test_run(self, model_name, dataset_name, tmp_path):
+        config = copy.deepcopy(self.config)
+        config["model"] = model_name
+        config["dataset"] = dataset_name
+        config["local_port"] = get_free_port()
+        config["experiment"]["log_path"] = str(tmp_path / "logs")
+        config["experiment"]["name"] = f"test_{model_name}_{dataset_name}"
 
-        self.config["model"] = model_name
-        self.config["dataset"] = dataset_name
-        
-        with open("config.yaml", "r") as f:
-            config = yaml.safe_load(f)
-            config = self.config
-
-        with open("tmp_test_config.yaml", "w") as f:
+        config_path = tmp_path / "test_config.yaml"
+        with open(config_path, "w") as f:
             yaml.dump(config, f)
 
-        free_port(config["local_port"])
-        run_log = open("run.log", "w")
-        run_process = subprocess.Popen("python run.py tmp_test_config.yaml", shell=True, stdout=run_log, stderr=run_log)
+        log_path = tmp_path / "run.log"
+        with open(log_path, "w") as run_log:
+            run_process = subprocess.Popen(
+                [sys.executable, "run.py", str(config_path)],
+                stdout=run_log,
+                stderr=subprocess.STDOUT,
+            )
+            try:
+                run_process.wait(timeout=180)
+            except subprocess.TimeoutExpired:
+                run_process.kill()
+                run_process.wait()
 
-        timer = Timer(180, run_process.kill)
-        try:
-            timer.start()
-            run_process.communicate()
-        finally:
-            timer.cancel()
-        
-        # Print run_log
-        run_log.close()
-        run_log = open("run.log", "r")
-        print(run_log.read())
+        print(log_path.read_text())
 
-        # Delete temporary config file
-        os.remove("tmp_test_config.yaml")
-        
         assert run_process.returncode == 0

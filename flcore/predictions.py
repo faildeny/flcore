@@ -5,8 +5,6 @@ import pickle
 import numpy as np
 import pandas as pd
 
-import flcore.datasets as datasets
-
 _state = {"local": None, "fed": {}}
 
 
@@ -21,6 +19,9 @@ def log_scores(config, client_id, setting, y_score, server_round=None, threshold
         _state["local"] = entry
     else:
         _state["fed"][server_round] = entry
+    # Imported here to avoid a circular import (datasets -> xgblr.client -> predictions)
+    import flcore.datasets as datasets
+
     _state["meta"] = dict(datasets.test_meta)
     directory = os.path.join(config["experiment"]["log_path"], config["experiment"]["name"], "predictions")
     os.makedirs(directory, exist_ok=True)
