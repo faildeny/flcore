@@ -84,7 +84,7 @@ model_names = [
     ]
 datasets = ["diabetes"]
 num_clients = [1,3,5,10,20,50]
-dirichlet_alpha = [0.7, None]
+dirichlet_alpha = [0.5, None]
 ```
 
 After setting the parameters, run the script:
@@ -105,13 +105,26 @@ dataset: csv
 csv_path: /absolute/path/to/data.csv  # overrides data_path
 target_name: Outcome
 feature_names: [Age, BMI, Cholesterol]
+center_id_name: center_id
 ```
 
  - `csv_path` – full path to the CSV file. If omitted, `data_path` is used. If the path is a directory, also set `csv_filename` to the name of the file inside it.
  - `target_name` (required) – name of the column with the prediction target.
- - `feature_names` – list of columns to use as features (a comma-separated string also works). Leave it empty or remove it to use every column except the target.
+ - `feature_names` – list of columns to use as features (a comma-separated string also works). Leave it empty or remove it to use every column except the target and the center column.
+ - `center_id_name` – name of the column that assigns rows to clients (default: `center_id`).
 
-The CSV must have a header row with the column names. The data then goes through the same preprocessing as the built-in datasets (`prepare_dataset`): it is split across `num_clients` simulated centers (with `dirichlet_alpha` for non-IID splits) and normalized according to the preprocessing options in `config.yaml`.
+The CSV must have a header row with the column names. Rows are distributed to clients in one of two ways:
+
+ - **With a `center_id` column**: each client loads only the rows of its own center. Values can be numbers or names; they are sorted and assigned to clients `0, 1, 2, ...`. Set `num_clients` to the number of centers: a higher value raises an error, a lower one leaves the last centers without a client.
+ - **Without a `center_id` column**: the rows are split across `num_clients` simulated centers, as for the `diabetes` dataset. Use `dirichlet_alpha` to control the split (lower is more heterogeneous, `Null` is IID) or `parititon_by_attribute` to skew it by a feature instead of the target.
+
+```csv
+center_id,Age,BMI,Cholesterol,Outcome
+hospital_a,63,27.1,233,1
+hospital_b,41,24.8,204,0
+```
+
+In both cases the data is then preprocessed according to the options in `config.yaml`, as for the built-in datasets.
 
 ### Custom loading method
 For datasets that need custom parsing, add a loading method in the `datasets.py` file and a corresponding entry in the `load_dataset()` method.

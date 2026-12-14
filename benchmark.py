@@ -34,7 +34,7 @@ centralized = False
 #     ]
 # datasets = ["diabetes"]
 # num_clients = [1,3,5,10,20,50]
-# dirichlet_alpha = [0.7, None]
+# dirichlet_alpha = [0.5, None]
 
 # # General benchmark experiment
 # experiment_name = "general"
@@ -50,7 +50,7 @@ centralized = False
 # datasets = ["kaggle_hf", "diabetes", "ukbb_cvd"]
 # # datasets = ["ukbb_cvd"]
 # num_clients = [10]
-# dirichlet_alpha = [0.7]
+# dirichlet_alpha = [0.5]
 # data_normalization = ["global"]
 # n_features = [None]
 
@@ -67,7 +67,7 @@ centralized = False
 #     ]
 # datasets = ["diabetes"]
 # num_clients = [10]
-# dirichlet_alpha = [0.7, None]
+# dirichlet_alpha = [0.5, None]
 
 # # Centralized baseline of the general benchmark (all models, all datasets)
 # experiment_name = "general_centralized"
@@ -83,7 +83,7 @@ centralized = False
 #     ]
 # datasets = ["kaggle_hf", "diabetes", "ukbb_cvd"]
 # num_clients = [10]  # number of centers of the federated counterpart (partitioning only)
-# dirichlet_alpha = [0.7]
+# dirichlet_alpha = [0.5]
 
 # FedProx / FedNova benchmark (linear models only; tree models do not participate).
 # FedAvg is included as the baseline; all strategies use the same local epochs
@@ -97,7 +97,7 @@ centralized = False
 #     ]
 # datasets = ["kaggle_hf", "diabetes", "ukbb_cvd"]
 # num_clients = [10]
-# dirichlet_alpha = [0.7]
+# dirichlet_alpha = [0.5]
 # local_epochs = 1
 # ablation_factors = [
 #     ("fedavg", {"strategy": "FedAvg", "local_epochs": local_epochs}),

@@ -142,7 +142,7 @@ parititon_by_attribute: Null
 
 
 # dirichlet_alpha: Null
-dirichlet_alpha: 0.7
+dirichlet_alpha: 0.5
 
 # Parametric models
 
@@ -207,5 +207,8 @@ data_path: dataset/
 csv_path: /absolute/path/to/data.csv  # overrides data_path
 target_name: Outcome
 feature_names: [Age, BMI, Cholesterol]
+# Column assigning rows to clients. If the CSV has no center_id column, the rows are
+# distributed across num_clients simulated centers (see dirichlet_alpha)
+center_id_name: center_id
 
 production_mode: False # Turn on to use environment variables such as data path, server address, certificates etc.

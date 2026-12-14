@@ -664,15 +664,19 @@ def load_csv(data_path, center_id, config) -> Dataset:
     """
     Load a custom CSV dataset and apply federated preprocessing.
 
+    If the CSV has a center column, each client loads the rows of its own center.
+    Otherwise the rows are distributed across num_clients simulated centers.
+
     Required config keys:
         target_name: Name of the target column
-        feature_names: List of feature column names (optional; None for all)
 
     Optional config keys:
+        feature_names: List of feature column names (None for all)
+        center_id_name: Name of the center column (default: center_id)
         csv_path: Full path to a CSV file (overrides data_path)
         csv_filename: CSV filename when csv_path or data_path is a directory
     """
-    csv_path = config.get("csv_path", data_path)
+    csv_path = config.get("csv_path") or data_path
     if os.path.isdir(csv_path):
         csv_filename = config.get("csv_filename") or config.get("csv_file")
         if not csv_filename:
@@ -683,37 +687,58 @@ def load_csv(data_path, center_id, config) -> Dataset:
     if not target_name:
         raise ValueError("target_name must be set in config for the CSV dataset")
 
+    available_columns = pd.read_csv(csv_path, nrows=0).columns.tolist()
+    if target_name not in available_columns:
+        raise ValueError(f"Target column '{target_name}' not found in CSV")
+
+    center_id_name = config.get("center_id_name") or "center_id"
+    has_centers = center_id_name in available_columns
+    if not has_centers and center_id_name != "center_id":
+        # A custom name was requested explicitly, so do not silently simulate the centers
+        raise ValueError(f"Center column '{center_id_name}' not found in CSV")
+
     feature_names = config.get("feature_names")
     if isinstance(feature_names, str):
         feature_names = [name.strip() for name in feature_names.split(",") if name.strip()]
-    if feature_names == []:
-        feature_names = None
+    if not feature_names:
+        feature_names = [name for name in available_columns if name not in (target_name, center_id_name)]
+    missing_features = [name for name in feature_names if name not in available_columns]
+    if missing_features:
+        raise ValueError(f"Feature columns not found in CSV: {missing_features}")
 
-    if feature_names:
-        columns = list(feature_names)
-        if target_name not in columns:
-            columns.append(target_name)
-        data = pd.read_csv(csv_path, usecols=columns)
-    else:
-        data = pd.read_csv(csv_path)
+    columns = {*feature_names, target_name}
+    if has_centers:
+        columns.add(center_id_name)
+    data = pd.read_csv(csv_path, usecols=list(columns))
 
-    if target_name not in data.columns:
-        raise ValueError(f"Target column '{target_name}' not found in CSV")
+    center_indices = get_csv_center_indices(data[center_id_name], config) if has_centers else None
 
-    if feature_names:
-        missing_features = [name for name in feature_names if name not in data.columns]
-        if missing_features:
-            raise ValueError(f"Feature columns not found in CSV: {missing_features}")
-        X = data[feature_names]
-    else:
-        X = data.drop([target_name], axis=1)
+    X_train, y_train, X_test, y_test = prepare_dataset(
+        data[feature_names], data[target_name], center_id, config, center_indices
+    )
 
-    y = data[target_name]
+    return (X_train, y_train), (X_test, y_test)
 
-    X_train_processed, y_train, X_test_processed, y_test = prepare_dataset(X, y, center_id, config)
+def get_csv_center_indices(centers, config):
+    """Row positions of each center; client i gets the i-th center in sorted order."""
+    if centers.isna().any():
+        raise ValueError(f"Center column '{centers.name}' has {centers.isna().sum()} rows without a value")
 
-    return (X_train_processed, y_train), (X_test_processed, y_test)
-   
+    rows_by_center = centers.groupby(centers).indices
+    center_names = sorted(rows_by_center)
+
+    num_centers = config["centralized_num_partitions"] if config.get("centralized") else config["num_clients"]
+    if num_centers > len(center_names):
+        raise ValueError(
+            f"{num_centers} clients requested, but column '{centers.name}' has only {len(center_names)} centers"
+        )
+    if num_centers < len(center_names):
+        print(f"Warning: only {num_centers} of {len(center_names)} centers are assigned to clients")
+    for i, name in enumerate(center_names[:num_centers]):
+        print(f"Client {i}: center '{name}' ({len(rows_by_center[name])} rows)")
+
+    return [rows_by_center[name].tolist() for name in center_names]
+
 def load_mnist(center_id=None, num_splits=5):
     """Loads the MNIST dataset using OpenML.
     OpenML dataset link: https://www.openml.org/d/554
