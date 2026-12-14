@@ -186,9 +186,9 @@ try:
         if "forest" in m_name:
             config['num_rounds'] = 1
         elif "xgb" in m_name:
-            config['num_rounds'] = 60
+            config['num_rounds'] = 50
         else:
-            config['num_rounds'] = 60
+            config['num_rounds'] = 50
         # Update config dictionary
         config.update({
             'model': m_name,

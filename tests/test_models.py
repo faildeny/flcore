@@ -82,9 +82,20 @@ class TestFLCoreModels:
         config = copy.deepcopy(self.config)
         config["model"] = model_name
         config["dataset"] = dataset_name
+        config["experiment"]["name"] = f"test_{model_name}_{dataset_name}"
+        self.run_experiment(config, tmp_path)
+
+    def test_run_csv_example(self, tmp_path):
+        with open("examples/csv_dataset/config.yaml", "r") as f:
+            config = yaml.safe_load(f)
+        self.run_experiment(config, tmp_path)
+        results_dir = tmp_path / "logs" / config["experiment"]["name"]
+        for file_name in ["metrics.txt", "per_center_results.csv", "predictions.csv"]:
+            assert (results_dir / file_name).exists()
+
+    def run_experiment(self, config, tmp_path):
         config["local_port"] = get_free_port()
         config["experiment"]["log_path"] = str(tmp_path / "logs")
-        config["experiment"]["name"] = f"test_{model_name}_{dataset_name}"
 
         config_path = tmp_path / "test_config.yaml"
         with open(config_path, "w") as f:

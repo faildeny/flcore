@@ -52,7 +52,10 @@ class IndexSelector:
 
 def calculate_preprocessing_params(subset_data, subset_target, n_features=None, feature_selection_method='mutual_info'):
     """
-    Calculate preprocessing parameters based on a subset of data (reference center)
+    Calculate preprocessing parameters based on a subset of data (training partition of one center)
+
+    Features without any value in the subset get no imputation, normalization or encoding
+    parameters, so that they can be taken from the centers where the feature is available.
     
     Args:
         subset_data: DataFrame containing the subset data
@@ -70,13 +73,14 @@ def calculate_preprocessing_params(subset_data, subset_target, n_features=None, 
     imputation_params = {}
     label_encoders = {}
     
-    for column in data_copy.columns:
-        # Handle missing values
-        if data_copy[column].isna().any():
-            if data_copy[column].dtype in ['float64', 'int64']:
-                imputation_params[column] = data_copy[column].median()
-            else:
-                imputation_params[column] = data_copy[column].mode()[0] if not data_copy[column].mode().empty else 0
+    available_columns = [column for column in data_copy.columns if data_copy[column].notna().any()]
+
+    for column in available_columns:
+        # Always reported, also without missing values: other centers may need them
+        if pd.api.types.is_numeric_dtype(data_copy[column]):
+            imputation_params[column] = data_copy[column].mean()
+        else:
+            imputation_params[column] = data_copy[column].mode()[0]
         
         # Store label encoders for categorical variables
         if data_copy[column].dtype == 'object':
@@ -94,20 +98,20 @@ def calculate_preprocessing_params(subset_data, subset_target, n_features=None, 
     
     # Temporarily convert categorical to numerical for normalization parameter calculation
     for column in numeric_data.columns:
+        # Handle missing values temporarily for parameter calculation
+        if column in imputation_params:
+            numeric_data[column] = numeric_data[column].fillna(imputation_params[column])
         if numeric_data[column].dtype == 'object':
             # Use simple integer encoding for parameter calculation
             numeric_data[column] = pd.Categorical(numeric_data[column]).codes
-        # Handle missing values temporarily for parameter calculation
-        if column in imputation_params:
-            numeric_data[column].fillna(imputation_params[column], inplace=True)
     
     # Convert all to numeric
     numeric_data = numeric_data.apply(pd.to_numeric, errors='coerce')
     
     # Calculate normalization parameters
     normalization_params = {
-        'mean': numeric_data.mean().to_dict(),
-        'std': numeric_data.std().to_dict()
+        'mean': numeric_data[available_columns].mean().to_dict(),
+        'std': numeric_data[available_columns].std().to_dict()
     }
     
     # Handle zero standard deviation
@@ -399,6 +403,8 @@ def aggregate_preprocessing_params(preprocessing_params_list, center_sizes, meth
         all_columns.update(params['normalization']['mean'].keys())
         all_columns.update(params['label_encoders'].keys())
     
+    categorical_columns = {col for params in preprocessing_params_list for col in params['label_encoders']}
+
     # Aggregate imputation
     for col in all_columns:
         numeric_values = []
@@ -408,7 +414,7 @@ def aggregate_preprocessing_params(preprocessing_params_list, center_sizes, meth
         for params, weight in zip(preprocessing_params_list, weights):
             if col in params['imputation']:
                 value = params['imputation'][col]
-                if isinstance(value, (int, float)) and not pd.isna(value):
+                if isinstance(value, (int, float)) and col not in categorical_columns:
                     numeric_values.append(value)
                     weights_num.append(weight)
                 else:
@@ -419,9 +425,11 @@ def aggregate_preprocessing_params(preprocessing_params_list, center_sizes, meth
             # Weighted mean for numeric
             aggregated['imputation'][col] = sum(v * w for v, w in zip(numeric_values, weights_num)) / sum(weights_num)
         elif categorical_values:
-            # Most frequent for categorical (simple mode)
+            # Most frequent for categorical (weighted vote of the centers)
             from collections import Counter
-            counter = Counter(categorical_values)
+            counter = Counter()
+            for value, weight in zip(categorical_values, weights_cat):
+                counter[value] += weight
             aggregated['imputation'][col] = counter.most_common(1)[0][0]
     
     # Aggregate normalization
@@ -451,6 +459,10 @@ def aggregate_preprocessing_params(preprocessing_params_list, center_sizes, meth
     # For label_encoders, take from the largest center (simplest approach)
     max_size_idx = center_sizes.index(max(center_sizes))
     aggregated['label_encoders'] = preprocessing_params_list[max_size_idx]['label_encoders'].copy()
+    # Features absent at that center: use the next largest center where they are available
+    for idx in sorted(range(len(center_sizes)), key=lambda i: -center_sizes[i]):
+        for col, encoder in preprocessing_params_list[idx]['label_encoders'].items():
+            aggregated['label_encoders'].setdefault(col, encoder)
     
     # Aggregate selected_features by frequency
     if preprocessing_params_list[0]['selected_features']:
@@ -468,6 +480,34 @@ def aggregate_preprocessing_params(preprocessing_params_list, center_sizes, meth
     
     return aggregated
 
+def find_high_missingness_features(center_train_features, max_missing_fraction):
+    """
+    Names of the features to exclude because of excessive missingness.
+
+    Each center contributes only its number of missing values per feature and its number
+    of rows. The counts are summed over the centers, so the result is the same for every
+    client and does not depend on how the remaining preprocessing parameters are aggregated.
+
+    Args:
+        center_train_features: List of DataFrames with the training partition of each center
+        max_missing_fraction: Features with a strictly higher fraction of missing values
+            across the combined training partitions are excluded
+    """
+    if isinstance(max_missing_fraction, bool) or not 0 <= max_missing_fraction <= 1:
+        raise ValueError(f"max_missing_fraction must be between 0 and 1, got {max_missing_fraction}")
+
+    missing_counts = sum(X_train.isna().sum() for X_train in center_train_features)
+    n_rows = sum(len(X_train) for X_train in center_train_features)
+
+    missing_fraction = missing_counts / n_rows
+    excluded = missing_fraction[missing_fraction > max_missing_fraction]
+    if len(excluded) == len(missing_fraction):
+        raise ValueError(f"All features have more than {max_missing_fraction:.0%} missing values")
+    for name, fraction in excluded.items():
+        print(f"Excluded feature '{name}': {fraction:.1%} missing values (limit {max_missing_fraction:.0%})")
+
+    return excluded.index.tolist()
+
 # Metadata of the last prepared local test set (patient_id, sex, y_true)
 test_meta = {}
 
@@ -484,6 +524,8 @@ def prepare_dataset(X, y, center_id, config, center_indices=None):
         global_preprocessing_params: Precomputed parameters (if None, will calculate)
         n_features: Number of features to select (None for all features)
         feature_selection_method: Method for feature selection
+        max_missing_fraction: Exclude features with a higher fraction of missing values
+            across the combined training partitions (None disables the check)
         
     Returns:
         tuple: X_train, y_train, X_test, y_test
@@ -506,6 +548,7 @@ def prepare_dataset(X, y, center_id, config, center_indices=None):
     n_features = config.get("n_features", None)
     feature_selection_method = config.get("feature_selection_method", "mutual_info")
     normalization_method = config.get("data_normalization", "global")
+    max_missing_fraction = config.get("max_missing_fraction", None)
     seed_distrib = config.get("seed_distrib", 42)
 
     # np.random.seed(42)
@@ -516,12 +559,6 @@ def prepare_dataset(X, y, center_id, config, center_indices=None):
     np.random.seed(seed)  # For reproducibility of partitioning and reference selection
     # np.random.seed(config['seed'])  # For reproducibility of partitioning and reference selection
 
-    # Convert target to binary classification if needed
-    if y.nunique() > 2:
-        y_binary = (y > y.median()).astype(int)
-    else:
-        y_binary = y
-    
     if not center_indices:
         # Partition data using Dirichlet distribution
         if partition_by_attribute is not None:
@@ -546,54 +583,70 @@ def prepare_dataset(X, y, center_id, config, center_indices=None):
     else:
         all_center_indices = center_indices
 
-    # Get all center data for reference selection
+    # Preprocessing parameters are calculated from the training partition of each center only
     all_center_data = []
-    for i in range(num_centers):
-        if i < len(all_center_indices) and len(all_center_indices[i]) > 0:
-            X_center = X.iloc[all_center_indices[i]]
-            all_center_data.append((X_center, y_binary.iloc[all_center_indices[i]]))
-        else:
-            all_center_data.append((pd.DataFrame(), pd.Series()))
+    for i, indices in enumerate(all_center_indices[:num_centers]):
+        if len(indices) > 0:
+            X_center, _, y_center, _, _ = _split_center(X, y, all_center_indices, i, config)
+            all_center_data.append((X_center, y_center))
+    if not all_center_data:
+        raise ValueError("None of the centers has any data")
+
+    # Convert target to binary classification if needed (used for feature selection)
+    if y.nunique() > 2:
+        y_median = pd.concat([y_center for _, y_center in all_center_data]).median()
+        all_center_data = [(X_center, (y_center > y_median).astype(int)) for X_center, y_center in all_center_data]
+
+    # Keep the raw features: the saved test set metadata must not depend on the exclusion
+    X_raw = X
+    if max_missing_fraction is not None:
+        excluded_features = find_high_missingness_features(
+            [X_center for X_center, _ in all_center_data], max_missing_fraction
+        )
+        if excluded_features and isinstance(partition_by_attribute, int):
+            raise ValueError(
+                "Set parititon_by_attribute to a column name: its index is no longer valid "
+                f"after excluding features with missing values ({excluded_features})"
+            )
+        if partition_by_attribute in excluded_features:
+            print(f"Warning: '{partition_by_attribute}' was excluded, so its fairness metrics are not computed")
+        X = X.drop(columns=excluded_features)
+        all_center_data = [(X_center.drop(columns=excluded_features), y_center) for X_center, y_center in all_center_data]
 
     # Calculate or use global preprocessing parameters
     if global_preprocessing_params is None:
+        if preprocessing_method != 'reference' and "aggregate" not in preprocessing_method:
+            raise ValueError("aggregation_method must be 'reference', 'equal_aggregate' or 'weighted_aggregate'")
+
+        def center_params(X_center, y_center):
+            return calculate_preprocessing_params(
+                X_center, y_center, n_features=n_features, feature_selection_method=feature_selection_method
+            )
+
+        center_sizes = [len(X_center) for X_center, _ in all_center_data]
         if preprocessing_method == 'reference':
             # Select reference center and calculate parameters
             reference_center_id = select_reference_center(all_center_data, reference_method)
-            X_reference = all_center_data[reference_center_id][0]
-            y_reference = all_center_data[reference_center_id][1]
-            
-            if len(X_reference) == 0:
-                # Fallback: use full dataset if reference center is empty
-                X_reference = X
-                y_reference = y_binary
-                print("Warning: Reference center empty, using full dataset for preprocessing parameters")
-            
-            global_preprocessing_params = calculate_preprocessing_params(
-                X_reference, y_reference, n_features=n_features, feature_selection_method=feature_selection_method
-            )
-        elif "aggregate" in preprocessing_method:
-            # Calculate parameters for each center and aggregate
-            preprocessing_params_list = []
-            center_sizes = []
-            for X_center, y_center in all_center_data:
-                if len(X_center) > 0:
-                    params = calculate_preprocessing_params(
-                        X_center, y_center, n_features=n_features, feature_selection_method=feature_selection_method
-                    )
-                    preprocessing_params_list.append(params)
-                    center_sizes.append(len(X_center))
-            
-            if preprocessing_params_list:
-                global_preprocessing_params = aggregate_preprocessing_params(preprocessing_params_list, center_sizes, method=preprocessing_method)
-            else:
-                # Fallback
-                global_preprocessing_params = calculate_preprocessing_params(
-                    X, y_binary, n_features=n_features, feature_selection_method=feature_selection_method
+            X_reference, y_reference = all_center_data[reference_center_id]
+            global_preprocessing_params = center_params(X_reference, y_reference)
+
+            # Features absent at the reference center: use the centers where they are available
+            absent = X_reference.columns[X_reference.isna().all()]
+            if len(absent) > 0:
+                fallback = aggregate_preprocessing_params(
+                    [calculate_preprocessing_params(X_center[absent], y_center) for X_center, y_center in all_center_data],
+                    center_sizes,
                 )
-                print("Warning: No valid centers, using full dataset for preprocessing parameters")
+                for key in ('imputation', 'label_encoders'):
+                    global_preprocessing_params[key].update(fallback[key])
+                for key in ('mean', 'std'):
+                    global_preprocessing_params['normalization'][key].update(fallback['normalization'][key])
         else:
-            raise ValueError("aggregation_method must be 'reference', 'equal_aggregate' or 'weighted_aggregate'")
+            # Calculate parameters for each center and aggregate
+            global_preprocessing_params = aggregate_preprocessing_params(
+                [center_params(X_center, y_center) for X_center, y_center in all_center_data],
+                center_sizes, method=preprocessing_method,
+            )
         
         print("Calculated global preprocessing parameters using", preprocessing_method)
     
@@ -623,7 +676,7 @@ def prepare_dataset(X, y, center_id, config, center_indices=None):
     sex_column = config.get("sex_column", "Sex")
     test_meta.update(
         patient_id=X.index[positions].to_numpy(),
-        sex=X[sex_column].iloc[positions].to_numpy() if sex_column in X.columns else np.full(len(positions), np.nan),
+        sex=X_raw[sex_column].iloc[positions].to_numpy() if sex_column in X_raw.columns else np.full(len(positions), np.nan),
         y_true=np.asarray(y_test),
     )
 

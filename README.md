@@ -126,6 +126,29 @@ hospital_b,41,24.8,204,0
 
 In both cases the data is then preprocessed according to the options in `config.yaml`, as for the built-in datasets.
 
+#### Minimal example
+A small CSV dataset and its configuration are provided in [`examples/csv_dataset`](examples/csv_dataset):
+
+ - `data.csv` – 300 synthetic patients from three hospitals (150, 90 and 60 rows), with the columns `center_id`, `Age`, `Sex`, `BMI`, `Cholesterol` (with a few missing values) and the binary target `Outcome`. The data are randomly generated and have no clinical meaning.
+ - `config.yaml` – trains a federated logistic regression with one client per hospital.
+
+After installing the dependencies (see [Quickstart](#-quickstart)), run from the root of the repository:
+```
+python run.py examples/csv_dataset/config.yaml
+```
+This starts the server and the three clients, and finishes in under a minute on a CPU. The log shows which center is assigned to each client:
+```
+Client 0: center 'hospital_a' (150 rows)
+Client 1: center 'hospital_b' (90 rows)
+Client 2: center 'hospital_c' (60 rows)
+```
+The results are saved in `logs/csv_example`: `metrics.txt` (summary of all metrics), `per_center_results.csv` (metrics of each center) and `predictions.csv` (test set predictions).
+
+To use your own data, copy `config.yaml`, change `csv_path`, `target_name`, `feature_names`, `center_id_name` and `num_clients`, and pass the new file to `run.py`. To train a different model, change `model` (for `random_forest` and `balanced_random_forest`, also set `num_rounds: 1`).
+
+#### Missing values
+Features with too many missing values are excluded before imputation. The limit is set by `max_missing_fraction` (default in `config.yaml`: `0.25`, i.e. more than 25% missing across the combined training partitions of all clients); set it to `Null` to keep all features. Only empty or `NaN` cells count as missing, not placeholder values such as `0` or `-1`.
+
 ### Custom loading method
 For datasets that need custom parsing, add a loading method in the `datasets.py` file and a corresponding entry in the `load_dataset()` method.
 
@@ -150,7 +173,7 @@ General performance comparison between all implemented models on three datasets.
 ![General model performance comparison](assets/table_general.png)
 
 ### 🧩 Data fragmentation ablation
- Models behaviour under different data fragmentation strategies (`dirichlet_alpha: 0.7`) and number of clients (`num_clients`) from 1-50 on public Diabetes dataset.
+ Models behaviour under different data fragmentation strategies (`dirichlet_alpha: 0.5`) and number of clients (`num_clients`) from 1-50 on public Diabetes dataset.
 
 ![Distribution ablation across fragmentation settings](assets/distrib_ablation.png)
 

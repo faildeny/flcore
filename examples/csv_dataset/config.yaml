@@ -1,0 +1,56 @@
+# Minimal example: federated training on an external CSV file, without writing code.
+# Run from the repository root:  python run.py examples/csv_dataset/config.yaml
+# See the main config.yaml for the description of all options.
+
+############## Dataset: the only part to change for your own CSV file
+dataset: csv
+csv_path: examples/csv_dataset/data.csv  # relative to the repository root, or absolute
+target_name: Outcome                     # column to predict
+feature_names: [Age, Sex, BMI, Cholesterol]
+center_id_name: center_id                # column assigning rows to clients
+num_clients: 3                           # number of centers in the CSV file
+
+############## Training
+# logistic_regression, elastic_net, lsvc, random_forest, balanced_random_forest or xgb
+model: logistic_regression
+num_rounds: 10  # use 1 for random_forest and balanced_random_forest
+seed: 42
+checkpoint_selection_metric: balanced_accuracy
+
+############## Results are saved in <log_path>/<name>
+experiment:
+  name: csv_example
+  log_path: logs
+
+############## Preprocessing
+data_preprocessing_method: equal_aggregate
+data_normalization: global
+max_missing_fraction: 0.25
+
+############## Aggregation
+strategy: FedAvg
+dropout_method: None
+dropout:
+  percentage_drop: 0
+smooth_method: None
+smoothWeights:
+  smoothing_strenght: 0.5
+
+############## Model parameters
+learning_rate: 0.002
+local_epochs: 1
+random_forest:
+  balanced_rf: true
+  tree_num: 100
+xgb:
+  learning_rate: 0.2
+  learning_rate_mode: weighted
+  max_depth: 2
+  num_parallel_tree: 2
+  task_type: BINARY
+  tree_num: 100
+
+############## Simulation on a single machine
+production_mode: False
+local_port: 8081
+data_path: dataset/  # not used when csv_path is set

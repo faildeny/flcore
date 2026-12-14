@@ -15,6 +15,7 @@ notebooks_and_drafts/
 *.png
 *.pdf
 *.csv
+!examples/**/*.csv
 *.pkl
 other/
 # C extensions

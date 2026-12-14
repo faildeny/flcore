@@ -68,6 +68,11 @@ data_preprocessing_method: "equal_aggregate"
 # Toggle data normalization (Standard scaler) based on largest center (global) or local client
 data_normalization: "global"
 
+# Exclude features with more than this fraction of missing values across the combined
+# training partitions of all clients, e.g. 0.25 = more than 25% missing. Applied before
+# imputation and feature selection. Null = keep all features
+max_missing_fraction: 0.25
+
 # Determine target for feature selection number
 n_features: Null
 
